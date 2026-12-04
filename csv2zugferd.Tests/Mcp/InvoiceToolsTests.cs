@@ -222,6 +222,17 @@ public class InvoiceToolsTests
         leaf["semantics"]!.AsArray().Count.ShouldBe(1);
     }
 
+    [TestCase("mapping.lineItems.fields.taxExemptionReasonCode")]
+    [TestCase("mapping.lineItems.fixedFields.taxExemptionReasonCode")]
+    public async Task ConfigSchemaGet_TaxExemptionReasonCode_UsesVatexValueSet(string section)
+    {
+        var result = await CallOkAsync(InvoiceTools.ConfigSchemaGet, new { section });
+
+        var schema = result["schema"]!;
+        schema["$ref"]!.GetValue<string>().ShouldNotBe("#/$defs/fieldMapping");
+        schema.ToJsonString().ShouldContain("VATEX-EU-G");
+    }
+
     [Test]
     public void ConfigSchemaGet_UnknownSection_IsProtocolError()
     {

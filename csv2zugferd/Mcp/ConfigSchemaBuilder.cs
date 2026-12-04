@@ -280,7 +280,7 @@ public static class ConfigSchemaBuilder
     }
 
     private static bool IsFieldMappingValueSet(string name) =>
-        name is "currency" or "country" or "unitCode" or "taxType" or "taxCategoryCode" or "taxScheme"
+        name is "currency" or "country" or "unitCode" or "taxType" or "taxCategoryCode" or "taxExemptionReasonCode" or "taxScheme"
             or "invoiceType" or "paymentMeansType" or "booleanText";
 
     private static JsonObject BuildFieldMappingSchema(ValueSet? valueSet, ValueSet? schemeSet)
