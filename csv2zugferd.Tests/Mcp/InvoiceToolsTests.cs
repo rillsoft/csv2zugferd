@@ -98,7 +98,7 @@ public class InvoiceToolsTests
         CollectSchemaPaths(schema, string.Empty, schemaPaths);
 
         var modelPaths = ConfigSchemaBuilder.DescribedPaths();
-        modelPaths.Count.ShouldBe(114 - 5 - 2 - 2); // ohne FieldMapping/FieldRule/FieldRuleCondition-Teilschluessel (in $defs)
+        modelPaths.Count.ShouldBe(116 - 5 - 2 - 2); // ohne FieldMapping/FieldRule/FieldRuleCondition-Teilschluessel (in $defs)
         var expected = modelPaths.Concat(YamlConfigLoader.EffectiveFixedFieldKeys.Select(k => "mapping.lineItems.fixedFields." + k)).ToList();
         foreach (var path in expected)
             schemaPaths.ShouldContain(path);

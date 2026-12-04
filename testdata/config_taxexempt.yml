@@ -70,6 +70,10 @@ mapping:
         value: "VAT"
       taxCategoryCode:
         column: "Steuerkategorie"
+      taxExemptionReason:
+        column: "Befreiungsgrund"
+      taxExemptionReasonCode:
+        column: "Befreiungscode"
       taxPercent:
         column: "MwSt_Prozent"
 

@@ -32,9 +32,9 @@ public class ConfigSemanticsTests
     }
 
     [Test]
-    public void Models_PropertyCount_Is114()
+    public void Models_PropertyCount_Is116()
     {
-        ModelTypes().Sum(t => t.GetProperties(BindingFlags.Public | BindingFlags.Instance).Length).ShouldBe(114);
+        ModelTypes().Sum(t => t.GetProperties(BindingFlags.Public | BindingFlags.Instance).Length).ShouldBe(116);
     }
 
     [Test]

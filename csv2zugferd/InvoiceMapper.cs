@@ -114,7 +114,7 @@ public static class InvoiceMapper
                 if (lineItems.ColumnPattern != null)
                     ctx.Ignored("mapping.lineItems.columnPattern", "wirkt nur im columns-Modus");
                 if (lineItems.FixedFields is { Count: > 0 })
-                    ctx.Ignored("mapping.lineItems.fixedFields", "wirkt nur im columns-Modus; im rows-Modus gelten lineItems.fields.unitCode, taxType und taxCategoryCode");
+                    ctx.Ignored("mapping.lineItems.fixedFields", "wirkt nur im columns-Modus; im rows-Modus gelten lineItems.fields.unitCode, taxType, taxCategoryCode, taxExemptionReason und taxExemptionReasonCode");
             }
             else
             {
@@ -128,12 +128,16 @@ public static class InvoiceMapper
                     ctx.Ignored("mapping.lineItems.fields.taxType", "wirkt nur im rows-Modus; im columns-Modus gilt lineItems.fixedFields.taxType");
                 if (lineItems.Fields?.TaxCategoryCode != null)
                     ctx.Ignored("mapping.lineItems.fields.taxCategoryCode", "wirkt nur im rows-Modus; im columns-Modus gilt lineItems.fixedFields.taxCategoryCode");
+                if (lineItems.Fields?.TaxExemptionReason != null)
+                    ctx.Ignored("mapping.lineItems.fields.taxExemptionReason", "wirkt nur im rows-Modus; im columns-Modus gilt lineItems.fixedFields.taxExemptionReason");
+                if (lineItems.Fields?.TaxExemptionReasonCode != null)
+                    ctx.Ignored("mapping.lineItems.fields.taxExemptionReasonCode", "wirkt nur im rows-Modus; im columns-Modus gilt lineItems.fixedFields.taxExemptionReasonCode");
                 if (lineItems.ColumnPattern != null && !ConfigValues.ColumnStyle.IsKnown(lineItems.ColumnPattern.Style))
                     ctx.Fallback("mapping.lineItems.columnPattern.style", lineItems.ColumnPattern.Style, ConfigValues.ColumnStyle);
                 if (lineItems.FixedFields != null)
                 {
                     foreach (var key in lineItems.FixedFields.Keys.Where(k => !YamlConfigLoader.EffectiveFixedFieldKeys.Contains(k, StringComparer.Ordinal)))
-                        ctx.Ignored($"mapping.lineItems.fixedFields.{key}", "unbekannter Schlüssel; wirksam sind nur unitCode, taxType und taxCategoryCode");
+                        ctx.Ignored($"mapping.lineItems.fixedFields.{key}", "unbekannter Schlüssel; wirksam sind nur unitCode, taxType, taxCategoryCode, taxExemptionReason und taxExemptionReasonCode");
                 }
             }
         }
@@ -333,6 +337,9 @@ public static class InvoiceMapper
                 sellerAssignedID: sellerAssignedId,
                 buyerAssignedID: buyerAssignedId
             );
+            item.TaxExemptionReason = NullIfEmpty(ctx.Resolve(fields.TaxExemptionReason, row, p + "taxExemptionReason"));
+            item.TaxExemptionReasonCode = ctx.ParseTaxExemptionReasonCode(ctx.Resolve(fields.TaxExemptionReasonCode, row, p + "taxExemptionReasonCode"), p + "taxExemptionReasonCode", where);
+            ApplyTaxExemptionRules(ctx, item, p, where);
 
             Log.Debug(
                 "Position (rows): {Name}, Menge={Quantity}, Preis={Price}, Rabatt={Discount}%, MwSt={Tax}%, Einheitscode={UnitCode}, Steuerart={TaxType}, Steuerkategorie={TaxCategoryCode}",
@@ -371,6 +378,8 @@ public static class InvoiceMapper
         var fixedUnitCode = lineItems.FixedFields?.GetValueOrDefault("unitCode");
         var fixedTaxType = lineItems.FixedFields?.GetValueOrDefault("taxType");
         var fixedTaxCategory = lineItems.FixedFields?.GetValueOrDefault("taxCategoryCode");
+        var fixedTaxExemptionReason = lineItems.FixedFields?.GetValueOrDefault("taxExemptionReason");
+        var fixedTaxExemptionReasonCode = lineItems.FixedFields?.GetValueOrDefault("taxExemptionReasonCode");
 
         const string p = "mapping.lineItems.fields.";
         const string f = "mapping.lineItems.fixedFields.";
@@ -458,6 +467,9 @@ public static class InvoiceMapper
                 sellerAssignedID: sellerAssignedId,
                 buyerAssignedID: buyerAssignedId
             );
+            item.TaxExemptionReason = NullIfEmpty(ResolveColumnValue(fixedTaxExemptionReason, f + "taxExemptionReason"));
+            item.TaxExemptionReasonCode = ctx.ParseTaxExemptionReasonCode(ResolveColumnValue(fixedTaxExemptionReasonCode, f + "taxExemptionReasonCode"), f + "taxExemptionReasonCode", where);
+            ApplyTaxExemptionRules(ctx, item, f, where);
 
             Log.Debug(
                 "Position (columns #{Index}): {Name}, Menge={Quantity}, Preis={Price}, Rabatt={Discount}%, MwSt={Tax}%, Einheitscode={UnitCode}, Steuerart={TaxType}, Steuerkategorie={TaxCategoryCode}",
@@ -472,6 +484,46 @@ public static class InvoiceMapper
                 categoryCode);
         }
     }
+
+    /// <summary>
+    /// Befreiungsgrund bei S, Z, L und M ist unzulässig (BR-S-10, BR-Z-10, BR-AF-10, BR-AG-10): Warnung und verwerfen,
+    /// damit die Aufschlüsselung gültig bleibt.
+    /// </summary>
+    private static void ApplyTaxExemptionRules(MappingContext ctx, TradeLineItem item, string pathPrefix, string where)
+    {
+        if (item.TaxExemptionReason == null && item.TaxExemptionReasonCode == null) return;
+
+        var category = item.TaxCategoryCode ?? TaxCategoryCodes.S;
+        if (!ConfigValues.TaxCategoriesForbiddingExemptionReason.TryGetValue(category, out var rule)) return;
+
+        var path = pathPrefix + (item.TaxExemptionReasonCode != null ? "taxExemptionReasonCode" : "taxExemptionReason");
+        var message = $"Befreiungsgrund bei Steuerkategorie {category} ist unzulässig und wird nicht geschrieben ({where}, {rule})";
+        Log.Warning("{Warning}", message);
+        ctx.Add(new MappingDiagnostic(DiagnosticCodes.TaxExemptionReasonNotAllowed, path, message));
+        item.TaxExemptionReason = null;
+        item.TaxExemptionReasonCode = null;
+    }
+
+    /// <summary>Meldet Steuergruppen, deren Positionen unterschiedliche Befreiungsgründe tragen; geschrieben wird der erste.</summary>
+    private static void ReportTaxExemptionConflicts(MappingContext ctx, InvoiceDescriptor desc)
+    {
+        var conflicts = desc.TradeLineItems
+            .GroupBy(item => (item.TaxPercent, Type: item.TaxType ?? TaxTypes.VAT, Category: item.TaxCategoryCode ?? TaxCategoryCodes.S))
+            .Where(group => group.Select(item => (item.TaxExemptionReason, item.TaxExemptionReasonCode)).Distinct().Count() > 1);
+
+        foreach (var group in conflicts)
+        {
+            var first = group.First();
+            var message = $"Positionen der Steuerkategorie {group.Key.Category} zu {group.Key.TaxPercent.ToString(System.Globalization.CultureInfo.InvariantCulture)} % " +
+                $"haben unterschiedliche Befreiungsgründe; in die Aufschlüsselung (BT-120/BT-121) wird der erste geschrieben: " +
+                $"'{first.TaxExemptionReason}' {FormatExemptionCode(first.TaxExemptionReasonCode)}".TrimEnd();
+            Log.Warning("{Warning}", message);
+            ctx.Add(new MappingDiagnostic(DiagnosticCodes.TaxExemptionReasonConflict, "mapping.lineItems", message));
+        }
+    }
+
+    private static string FormatExemptionCode(TaxExemptionReasonCodes? code) =>
+        code == null ? string.Empty : code.Value.ToString().Replace('_', '-');
 
     private static void MapAllowanceCharge(MappingContext ctx, TradeLineItem item, AllowanceChargeMapping? charge, Dictionary<string, string> row, decimal basisAmount, string where)
     {
@@ -508,6 +560,8 @@ public static class InvoiceMapper
 
     private static void MapTotals(MappingContext ctx, InvoiceDescriptor desc, TotalsMapping? totals, Dictionary<string, string> row, CsvConfig csvConfig)
     {
+        ReportTaxExemptionConflicts(ctx, desc);
+
         if (totals == null || ConfigValues.ParseTotalsMode(totals.Mode) == ConfigValues.TotalsModeAuto)
         {
             CalculateAutoTotals(desc, csvConfig);
@@ -545,7 +599,7 @@ public static class InvoiceMapper
         foreach (var group in BuildTaxGroups(desc))
         {
             taxTotalAmount += group.TaxAmount;
-            desc.AddApplicableTradeTax(group.BasisAmount, group.Percent, group.TaxAmount, group.Type, group.Category);
+            AddTaxBreakdown(desc, group, group.TaxAmount);
         }
 
         var grandTotalAmount = taxBasisAmount + taxTotalAmount;
@@ -569,38 +623,45 @@ public static class InvoiceMapper
             var taxAmount = i == groups.Count - 1
                 ? group.TaxAmount + taxDifference
                 : group.TaxAmount;
-            desc.AddApplicableTradeTax(group.BasisAmount, group.Percent, taxAmount, group.Type, group.Category);
+            AddTaxBreakdown(desc, group, taxAmount);
         }
     }
 
-    private sealed record TaxGroup(decimal Percent, TaxTypes Type, TaxCategoryCodes Category, decimal BasisAmount, decimal TaxAmount);
+    private static void AddTaxBreakdown(InvoiceDescriptor desc, TaxGroup group, decimal taxAmount) =>
+        desc.AddApplicableTradeTax(group.BasisAmount, group.Percent, taxAmount, group.Type, group.Category,
+            exemptionReasonCode: group.ExemptionReasonCode, exemptionReason: group.ExemptionReason);
+
+    private sealed record TaxGroup(
+        decimal Percent,
+        TaxTypes Type,
+        TaxCategoryCodes Category,
+        decimal BasisAmount,
+        decimal TaxAmount,
+        string? ExemptionReason,
+        TaxExemptionReasonCodes? ExemptionReasonCode);
 
     /// <summary>
     /// Steueraufschlüsselung (BG-23) aus den Positionen: eine Gruppe je Steuersatz, Steuerart und Kategorie,
     /// in der Reihenfolge des ersten Auftretens. Gemeinsame Grundlage für den automatischen und den manuellen Summenmodus.
+    /// Befreiungsgrund (BT-120/BT-121) ist der der ersten Position der Gruppe.
     /// </summary>
-    private static List<TaxGroup> BuildTaxGroups(InvoiceDescriptor desc)
-    {
-        var basisAmounts = new Dictionary<(decimal Percent, TaxTypes Type, TaxCategoryCodes Category), decimal>();
-
-        foreach (var item in desc.TradeLineItems)
-        {
-            var taxableAmount = GetLineTotal(item);
-            var key = (item.TaxPercent, item.TaxType ?? TaxTypes.VAT, item.TaxCategoryCode ?? TaxCategoryCodes.S);
-
-            if (!basisAmounts.TryAdd(key, taxableAmount))
-                basisAmounts[key] += taxableAmount;
-        }
-
-        return basisAmounts
-            .Select(group => new TaxGroup(
-                group.Key.Percent,
-                group.Key.Type,
-                group.Key.Category,
-                group.Value,
-                RoundAmount(group.Value * group.Key.Percent / 100m)))
+    private static List<TaxGroup> BuildTaxGroups(InvoiceDescriptor desc) =>
+        desc.TradeLineItems
+            .GroupBy(item => (item.TaxPercent, Type: item.TaxType ?? TaxTypes.VAT, Category: item.TaxCategoryCode ?? TaxCategoryCodes.S))
+            .Select(group =>
+            {
+                var basisAmount = group.Sum(GetLineTotal);
+                var first = group.First();
+                return new TaxGroup(
+                    group.Key.TaxPercent,
+                    group.Key.Type,
+                    group.Key.Category,
+                    basisAmount,
+                    RoundAmount(basisAmount * group.Key.TaxPercent / 100m),
+                    first.TaxExemptionReason,
+                    first.TaxExemptionReasonCode);
+            })
             .ToList();
-    }
 
     private static void MapPaymentTerms(MappingContext ctx, InvoiceDescriptor desc, PaymentTermsMapping? payment, Dictionary<string, string> row)
     {
@@ -708,6 +769,17 @@ public static class InvoiceMapper
         if (hasPrecedingInvoice && string.Equals(profile, "minimum", StringComparison.OrdinalIgnoreCase))
             warnings.Add(new MappingDiagnostic(DiagnosticCodes.PrecedingInvoiceNotInMinimum, "zugferd.profile",
                 "Profil MINIMUM enthält keine Vorgängerrechnung (BT-25), invoice.precedingInvoices wird nicht geschrieben"));
+
+        foreach (var tax in desc.GetApplicableTradeTaxes())
+        {
+            if (tax.CategoryCode is not { } category
+                || !ConfigValues.TaxCategoriesRequiringExemptionReason.TryGetValue(category, out var rule)
+                || !string.IsNullOrWhiteSpace(tax.ExemptionReason) || tax.ExemptionReasonCode != null)
+                continue;
+
+            warnings.Add(new MappingDiagnostic(DiagnosticCodes.TaxExemptionReasonMissing, "mapping.lineItems",
+                $"Steuerkategorie {category} ohne Befreiungsgrund (BT-120/BT-121), lineItems taxExemptionReason oder taxExemptionReasonCode fehlt ({rule})"));
+        }
 
         return warnings;
     }
@@ -909,6 +981,17 @@ public static class InvoiceMapper
             if (ConfigValues.TryParseTaxCategory(value, out var code) || string.IsNullOrEmpty(value)) return code;
             Fallback(path, value, ConfigValues.TaxCategory, where);
             return code;
+        }
+
+        public TaxExemptionReasonCodes? ParseTaxExemptionReasonCode(string value, string path, string where)
+        {
+            if (string.IsNullOrWhiteSpace(value)) return null;
+            if (ConfigValues.TryParseTaxExemptionReasonCode(value, out var code)) return code;
+
+            var message = $"Unbekannter Befreiungscode '{value}' in {path} ({where}), es wird kein Code (BT-121) geschrieben; zulässig sind VATEX-Codes wie VATEX-EU-G, VATEX-EU-IC, VATEX-EU-AE, VATEX-EU-O";
+            Log.Warning("{Warning}", message);
+            Add(new MappingDiagnostic(DiagnosticCodes.ConfigValueFallback, path, message));
+            return null;
         }
 
         public TaxRegistrationSchemeID ParseTaxScheme(string? value, string path)

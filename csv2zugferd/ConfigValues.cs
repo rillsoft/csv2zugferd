@@ -191,6 +191,22 @@ public static class ConfigValues
     public static readonly ValueSet TaxCategory = EnumSet<TaxCategoryCodes>("taxCategoryCode",
         "UNTDID 5305 VAT category code: S standard, Z zero rated, E exempt, AE reverse charge, K intra-community supply, G export, O not subject to VAT, L Canary Islands, M Ceuta and Melilla. Names are case-insensitive. Unknown values fall back to S.", "S");
 
+    // VATEX-Code (wie im XML, mit Bindestrichen) → Enum-Wert; muss vor TaxExemptionReasonCode initialisiert sein.
+    private static readonly IReadOnlyDictionary<string, TaxExemptionReasonCodes> s_taxExemptionReasonCodes =
+        Enum.GetValues<TaxExemptionReasonCodes>()
+            .ToDictionary(code => code.ToString().Replace('_', '-'), code => code, StringComparer.OrdinalIgnoreCase);
+
+    public static readonly ValueSet TaxExemptionReasonCode = new()
+    {
+        Name = "taxExemptionReasonCode",
+        Canonical = s_taxExemptionReasonCodes.Keys.ToList(),
+        Aliases = Enum.GetNames<TaxExemptionReasonCodes>(),
+        Description = "VATEX code of the CEF code list for the VAT exemption reason (BT-121), for example VATEX-EU-G (export outside the EU), VATEX-EU-IC (intra-community supply), VATEX-EU-AE (reverse charge), VATEX-EU-O (not subject to VAT), VATEX-EU-132-1I. Case-insensitive; underscores are accepted instead of hyphens (VATEX_EU_G). Leading and trailing whitespace is ignored. Unknown codes are not written (config_value_fallback); a text in taxExemptionReason (BT-120) is kept.",
+        CaseInsensitive = true,
+        InvalidFallback = null,
+        IsKnown = value => TryParseTaxExemptionReasonCode(value, out _),
+    };
+
     public static readonly ValueSet TaxScheme = new()
     {
         Name = "taxScheme",
@@ -249,7 +265,7 @@ public static class ConfigValues
     public static readonly IReadOnlyList<ValueSet> All =
     [
         LineItemsMode, ColumnStyle, TotalsMode, Version, ProfileSet, Format, Currency, Country, UnitCode, TaxType,
-        TaxCategory, TaxScheme, ElectronicAddressScheme, BooleanText, InvoiceTypeSet, PaymentMeansType,
+        TaxCategory, TaxExemptionReasonCode, TaxScheme, ElectronicAddressScheme, BooleanText, InvoiceTypeSet, PaymentMeansType,
     ];
 
     public static ValueSet? FindSet(string name) =>
@@ -271,6 +287,32 @@ public static class ConfigValues
 
     public static bool TryParseTaxCategory(string value, out TaxCategoryCodes code) =>
         TryParseEnum(value, TaxCategoryCodes.S, out code);
+
+    /// <summary>VATEX-Code mit Bindestrichen oder Unterstrichen, ohne Groß-/Kleinschreibung; keine Zahlen (Enum-Ordinale).</summary>
+    public static bool TryParseTaxExemptionReasonCode(string value, out TaxExemptionReasonCodes code) =>
+        s_taxExemptionReasonCodes.TryGetValue(value.Trim().Replace('_', '-'), out code);
+
+    /// <summary>Kategorien, deren Steueraufschlüsselung einen Befreiungsgrund (BT-120 oder BT-121) verlangt: BR-E-10, BR-AE-10, BR-IC-10, BR-G-10, BR-O-10.</summary>
+    public static readonly IReadOnlyDictionary<TaxCategoryCodes, string> TaxCategoriesRequiringExemptionReason = new Dictionary<TaxCategoryCodes, string>
+    {
+        [TaxCategoryCodes.E] = "BR-E-10",
+        [TaxCategoryCodes.AE] = "BR-AE-10",
+        [TaxCategoryCodes.K] = "BR-IC-10",
+        [TaxCategoryCodes.G] = "BR-G-10",
+        [TaxCategoryCodes.O] = "BR-O-10",
+    };
+
+    /// <summary>
+    /// Kategorien, deren Steueraufschlüsselung keinen Befreiungsgrund enthalten darf: BR-S-10, BR-Z-10 sowie
+    /// BR-AF-10 (L, IGIC) und BR-AG-10 (M, IPSI); Regelnamen wie im Factur-X-Schematron (Mustang ZF_250).
+    /// </summary>
+    public static readonly IReadOnlyDictionary<TaxCategoryCodes, string> TaxCategoriesForbiddingExemptionReason = new Dictionary<TaxCategoryCodes, string>
+    {
+        [TaxCategoryCodes.S] = "BR-S-10",
+        [TaxCategoryCodes.Z] = "BR-Z-10",
+        [TaxCategoryCodes.L] = "BR-AF-10",
+        [TaxCategoryCodes.M] = "BR-AG-10",
+    };
 
     public static bool TryParseTaxScheme(string? value, out TaxRegistrationSchemeID scheme)
     {

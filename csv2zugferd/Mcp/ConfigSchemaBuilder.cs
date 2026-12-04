@@ -28,7 +28,7 @@ public static class ConfigSchemaBuilder
         return paths;
     }
 
-    /// <summary>Zulässige Werte des Arguments <c>section</c>: jeder beschriebene Pfad plus die drei expliziten fixedFields-Schlüssel.</summary>
+    /// <summary>Zulässige Werte des Arguments <c>section</c>: jeder beschriebene Pfad plus die expliziten fixedFields-Schlüssel.</summary>
     public static IReadOnlyList<string> SectionPaths { get; } =
         DescribedPaths().Concat(YamlConfigLoader.EffectiveFixedFieldKeys.Select(k => "mapping.lineItems.fixedFields." + k)).ToList();
 
@@ -194,7 +194,7 @@ public static class ConfigSchemaBuilder
         }
         else if (type == typeof(Dictionary<string, FieldMapping>))
         {
-            // fixedFields: nur die drei wirksamen Schlüssel sind zulässig
+            // fixedFields: nur die wirksamen Schlüssel sind zulässig
             var fixedProperties = new JsonObject();
             foreach (var key in YamlConfigLoader.EffectiveFixedFieldKeys)
             {
