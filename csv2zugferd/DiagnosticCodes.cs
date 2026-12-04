@@ -60,6 +60,15 @@ public static class DiagnosticCodes
     /// <summary>SEPA-Lastschrift ohne IBAN des Käufers (BT-91).</summary>
     public const string DirectDebitWithoutBuyerIban = "direct_debit_without_buyer_iban";
 
+    /// <summary>Steueraufschlüsselung mit Kategorie E, AE, K, G oder O ohne Befreiungsgrund (BT-120/BT-121, BR-x-10).</summary>
+    public const string TaxExemptionReasonMissing = "tax_exemption_reason_missing";
+
+    /// <summary>Befreiungsgrund bei Kategorie S, Z, L oder M; er wird nicht geschrieben (BR-S-10, BR-Z-10, BR-AF-10, BR-AG-10).</summary>
+    public const string TaxExemptionReasonNotAllowed = "tax_exemption_reason_not_allowed";
+
+    /// <summary>Positionen derselben Steuergruppe mit unterschiedlichem Befreiungsgrund; geschrieben wird der erste.</summary>
+    public const string TaxExemptionReasonConflict = "tax_exemption_reason_conflict";
+
     public static readonly IReadOnlyList<string> All =
     [
         ConfigFieldIgnored,
@@ -80,5 +89,8 @@ public static class DiagnosticCodes
         DirectDebitWithoutCreditorId,
         DirectDebitWithoutMandate,
         DirectDebitWithoutBuyerIban,
+        TaxExemptionReasonMissing,
+        TaxExemptionReasonNotAllowed,
+        TaxExemptionReasonConflict,
     ];
 }

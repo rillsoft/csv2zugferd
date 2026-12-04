@@ -892,6 +892,301 @@ public class InvoiceMapperTests
         desc.GrandTotalAmount!.Value.ShouldBe(-21.13m);
     }
 
+    // ── 4.3.5a Steuerkategorie in der Aufschlüsselung (BG-23) ─────────────
+
+    [Test]
+    public void Map_AutoTotals_CategoryG_WritesCategoryGInBreakdown()
+    {
+        var desc = MapTaxLines("auto", ("Ausfuhr", "100.00", "0", "G"));
+
+        var tax = desc.GetApplicableTradeTaxes().Single();
+        tax.CategoryCode.ShouldBe(TaxCategoryCodes.G);
+        tax.Percent.ShouldBe(0m);
+        tax.BasisAmount.ShouldBe(100.00m);
+        tax.TaxAmount.ShouldBe(0m);
+    }
+
+    [Test]
+    public void Map_AutoTotals_SameRateDifferentCategories_TwoBreakdowns()
+    {
+        var desc = MapTaxLines("auto", ("Befreit", "40.00", "0", "E"), ("Nullsatz", "60.00", "0", "Z"));
+
+        var taxes = desc.GetApplicableTradeTaxes();
+        taxes.Count.ShouldBe(2);
+        taxes.Single(tax => tax.CategoryCode == TaxCategoryCodes.E).BasisAmount.ShouldBe(40.00m);
+        taxes.Single(tax => tax.CategoryCode == TaxCategoryCodes.Z).BasisAmount.ShouldBe(60.00m);
+    }
+
+    [Test]
+    public void Map_AutoTotals_MixedSAndG_TwoBreakdowns()
+    {
+        var desc = MapTaxLines("auto", ("Montage", "450.00", "19", "S"), ("Gerät", "2400.00", "0", "G"), ("Sensor", "342.00", "0", "G"));
+
+        var taxes = desc.GetApplicableTradeTaxes();
+        taxes.Count.ShouldBe(2);
+        var standard = taxes.Single(tax => tax.CategoryCode == TaxCategoryCodes.S);
+        standard.Percent.ShouldBe(19m);
+        standard.BasisAmount.ShouldBe(450.00m);
+        standard.TaxAmount.ShouldBe(85.50m);
+        var export = taxes.Single(tax => tax.CategoryCode == TaxCategoryCodes.G);
+        export.BasisAmount.ShouldBe(2742.00m);
+        export.TaxAmount.ShouldBe(0m);
+        desc.TaxTotalAmount!.Value.ShouldBe(85.50m);
+        desc.GrandTotalAmount!.Value.ShouldBe(3277.50m);
+    }
+
+    [Test]
+    public void Map_AutoTotals_ColumnsMode_FixedCategoryE_WritesE()
+    {
+        var (config, rows) = TestHelper.CreateRoundingTestCase();
+        config.Mapping.LineItems!.FixedFields = new Dictionary<string, FieldMapping>
+        {
+            ["taxCategoryCode"] = new() { Value = "E" },
+        };
+
+        var desc = InvoiceMapper.Map(rows, config);
+
+        desc.GetApplicableTradeTaxes().ShouldAllBe(tax => tax.CategoryCode == TaxCategoryCodes.E);
+    }
+
+    [Test]
+    public void Map_ManualTotals_SameRateDifferentCategories_TwoBreakdowns()
+    {
+        var desc = MapTaxLines("manual", ("Befreit", "40.00", "0", "E"), ("Nullsatz", "60.00", "0", "Z"));
+
+        var taxes = desc.GetApplicableTradeTaxes();
+        taxes.Count.ShouldBe(2);
+        taxes.Select(tax => tax.CategoryCode).ShouldBe([TaxCategoryCodes.E, TaxCategoryCodes.Z]);
+    }
+
+    // ── 4.3.5b Befreiungsgrund (BT-120/BT-121) ────────────────────────────
+
+    [Test]
+    public void Map_TaxExemptionReasonCode_VatexG_WrittenToBreakdown()
+    {
+        var (desc, diagnostics) = MapExemptLines("auto", ("Gerät", "100.00", "0", "G", "", "VATEX-EU-G"));
+
+        var tax = desc.GetApplicableTradeTaxes().Single();
+        tax.ExemptionReasonCode.ShouldBe(TaxExemptionReasonCodes.VATEX_EU_G);
+        tax.ExemptionReason.ShouldBeNullOrEmpty();
+        diagnostics.ShouldBeEmpty();
+    }
+
+    [Test]
+    public void Map_TaxExemptionReason_Text_WrittenToBreakdown()
+    {
+        var (desc, diagnostics) = MapExemptLines("auto", ("Heilbehandlung", "80.00", "0", "E", "Steuerfrei nach § 4 Nr. 14 UStG", ""));
+
+        var tax = desc.GetApplicableTradeTaxes().Single();
+        tax.CategoryCode.ShouldBe(TaxCategoryCodes.E);
+        tax.ExemptionReason.ShouldBe("Steuerfrei nach § 4 Nr. 14 UStG");
+        tax.ExemptionReasonCode.ShouldBeNull();
+        diagnostics.ShouldBeEmpty();
+    }
+
+    [Test]
+    public void Map_TaxExemptionReason_ManualTotals_WrittenToBreakdown()
+    {
+        var (desc, _) = MapExemptLines("manual", ("Gerät", "100.00", "0", "G", "Ausfuhrlieferung", "VATEX-EU-G"));
+
+        var tax = desc.GetApplicableTradeTaxes().Single();
+        tax.ExemptionReason.ShouldBe("Ausfuhrlieferung");
+        tax.ExemptionReasonCode.ShouldBe(TaxExemptionReasonCodes.VATEX_EU_G);
+    }
+
+    [TestCase("vatex_eu_ic")]
+    [TestCase(" VATEX-EU-IC ")]
+    [TestCase("Vatex-Eu-Ic")]
+    public void Map_TaxExemptionReasonCode_UnderscoreForm_Accepted(string value)
+    {
+        var (desc, diagnostics) = MapExemptLines("auto", ("Lieferung", "100.00", "0", "K", "", value));
+
+        desc.GetApplicableTradeTaxes().Single().ExemptionReasonCode.ShouldBe(TaxExemptionReasonCodes.VATEX_EU_IC);
+        diagnostics.ShouldBeEmpty();
+    }
+
+    [TestCase("VATEX-EU-XYZ")]
+    [TestCase("12")]
+    public void Map_TaxExemptionReasonCode_Unknown_FallsBackWithDiagnostic(string value)
+    {
+        var (desc, diagnostics) = MapExemptLines("auto", ("Gerät", "100.00", "0", "G", "Ausfuhrlieferung", value));
+
+        var tax = desc.GetApplicableTradeTaxes().Single();
+        tax.ExemptionReasonCode.ShouldBeNull();
+        tax.ExemptionReason.ShouldBe("Ausfuhrlieferung");
+        var diagnostic = diagnostics.ShouldHaveSingleItem();
+        diagnostic.Code.ShouldBe(DiagnosticCodes.ConfigValueFallback);
+        diagnostic.Path.ShouldBe("mapping.lineItems.fields.taxExemptionReasonCode");
+    }
+
+    [Test]
+    public void Map_TaxExemptionReason_ColumnsMode_FromFixedFields()
+    {
+        var (config, rows) = TestHelper.CreateRoundingTestCase();
+        config.Mapping.LineItems!.FixedFields = new Dictionary<string, FieldMapping>
+        {
+            ["taxCategoryCode"] = new() { Value = "E" },
+            ["taxExemptionReason"] = new() { Value = "Steuerfrei nach § 4 UStG" },
+            ["taxExemptionReasonCode"] = new() { Value = "VATEX-EU-132" },
+        };
+        var diagnostics = new List<MappingDiagnostic>();
+
+        var desc = InvoiceMapper.Map(rows, config, diagnostics);
+
+        desc.GetApplicableTradeTaxes().ShouldAllBe(tax =>
+            tax.ExemptionReason == "Steuerfrei nach § 4 UStG" && tax.ExemptionReasonCode == TaxExemptionReasonCodes.VATEX_EU_132);
+        diagnostics.ShouldNotContain(d => d.Code.StartsWith("tax_exemption") || d.Path.Contains("taxExemption"));
+    }
+
+    [Test]
+    public void Map_TaxExemptionReason_ColumnsMode_FieldsIgnored()
+    {
+        var (config, rows) = TestHelper.CreateRoundingTestCase();
+        config.Mapping.LineItems!.Fields!.TaxExemptionReason = new FieldMapping { Value = "Ausfuhrlieferung" };
+        var diagnostics = new List<MappingDiagnostic>();
+
+        InvoiceMapper.Map(rows, config, diagnostics);
+
+        diagnostics.ShouldContain(d => d.Code == DiagnosticCodes.ConfigFieldIgnored && d.Path == "mapping.lineItems.fields.taxExemptionReason");
+    }
+
+    [Test]
+    public void Map_TaxExemptionReason_DifferentInSameGroup_Warns()
+    {
+        var (desc, diagnostics) = MapExemptLines("auto",
+            ("Gerät", "100.00", "0", "E", "Grund A", ""),
+            ("Zubehör", "50.00", "0", "E", "Grund B", ""));
+
+        desc.GetApplicableTradeTaxes().Single().ExemptionReason.ShouldBe("Grund A");
+        diagnostics.ShouldHaveSingleItem().Code.ShouldBe(DiagnosticCodes.TaxExemptionReasonConflict);
+    }
+
+    [Test]
+    public void Map_TaxExemptionReason_CategoryS_WarnsAndDrops()
+    {
+        var (desc, diagnostics) = MapExemptLines("auto", ("Montage", "100.00", "19", "S", "Ausfuhrlieferung", "VATEX-EU-G"));
+
+        var tax = desc.GetApplicableTradeTaxes().Single();
+        tax.ExemptionReason.ShouldBeNullOrEmpty();
+        tax.ExemptionReasonCode.ShouldBeNull();
+        desc.TradeLineItems.Single().TaxExemptionReason.ShouldBeNull();
+        var diagnostic = diagnostics.ShouldHaveSingleItem();
+        diagnostic.Code.ShouldBe(DiagnosticCodes.TaxExemptionReasonNotAllowed);
+        diagnostic.Message.ShouldContain("BR-S-10");
+    }
+
+    [Test]
+    public void Map_TaxExemptionReason_CategoryGWithoutReason_Warns()
+    {
+        var (_, diagnostics) = MapExemptLines("auto", ("Gerät", "100.00", "0", "G", "", ""));
+
+        var diagnostic = diagnostics.ShouldHaveSingleItem();
+        diagnostic.Code.ShouldBe(DiagnosticCodes.TaxExemptionReasonMissing);
+        diagnostic.Message.ShouldContain("BR-G-10");
+    }
+
+    [Test]
+    public void Map_TaxExemptionReason_TestData_ExportInvoice()
+    {
+        var desc = TestHelper.MapFromTestData("config_taxexempt.yml", "test_taxexempt.csv");
+
+        var taxes = desc.GetApplicableTradeTaxes();
+        taxes.Count.ShouldBe(2);
+        var export = taxes.Single(tax => tax.CategoryCode == TaxCategoryCodes.G);
+        export.BasisAmount.ShouldBe(2742.00m);
+        export.ExemptionReason.ShouldBe("Ausfuhrlieferung");
+        export.ExemptionReasonCode.ShouldBe(TaxExemptionReasonCodes.VATEX_EU_G);
+        var standard = taxes.Single(tax => tax.CategoryCode == TaxCategoryCodes.S);
+        standard.ExemptionReason.ShouldBeNullOrEmpty();
+        standard.ExemptionReasonCode.ShouldBeNull();
+        desc.GrandTotalAmount!.Value.ShouldBe(3277.50m);
+    }
+
+    [Test]
+    public void CheckDocument_CategoryGWithoutReason_Warns()
+    {
+        var desc = MapTaxLines("auto", ("Gerät", "100.00", "0", "G"));
+
+        InvoiceMapper.CheckDocument(desc, "EN16931").ShouldContain(message => message.Contains("BR-G-10"));
+    }
+
+    /// <summary>rows-Modus mit Kategorie und Befreiungsgrund je Zeile; Tupel: Name, Nettopreis, Steuersatz, Kategorie, Text, Code (Menge 1).</summary>
+    private static (InvoiceDescriptor Desc, List<MappingDiagnostic> Diagnostics) MapExemptLines(
+        string totalsMode, params (string Name, string Price, string TaxPercent, string Category, string Reason, string ReasonCode)[] lines)
+    {
+        var (config, rows) = BuildTaxLines(totalsMode, lines);
+        config.Mapping.LineItems!.Fields!.TaxExemptionReason = new FieldMapping { Column = "Reason" };
+        config.Mapping.LineItems.Fields.TaxExemptionReasonCode = new FieldMapping { Column = "ReasonCode" };
+        var diagnostics = new List<MappingDiagnostic>();
+        var desc = InvoiceMapper.Map(rows, config, diagnostics);
+        return (desc, diagnostics.Where(d => d.Code != DiagnosticCodes.DeliveryDateDefaulted).ToList());
+    }
+
+    /// <summary>rows-Modus mit Steuerkategorie je Zeile; Tupel: Name, Nettopreis, Steuersatz, Kategorie (Menge 1).</summary>
+    private static InvoiceDescriptor MapTaxLines(string totalsMode, params (string Name, string Price, string TaxPercent, string Category)[] lines)
+    {
+        var (config, rows) = BuildTaxLines(totalsMode, lines.Select(line => (line.Name, line.Price, line.TaxPercent, line.Category, "", "")).ToArray());
+        return InvoiceMapper.Map(rows, config);
+    }
+
+    private static (AppConfig Config, List<Dictionary<string, string>> Rows) BuildTaxLines(
+        string totalsMode, (string Name, string Price, string TaxPercent, string Category, string Reason, string ReasonCode)[] lines)
+    {
+        var config = new AppConfig
+        {
+            Csv = new CsvConfig { DecimalSeparator = "." },
+            Mapping = new MappingConfig
+            {
+                Invoice = new InvoiceMapping
+                {
+                    InvoiceNumber = new FieldMapping { Value = "ST-2026-001" },
+                    InvoiceDate = new FieldMapping { Value = "2026-12-04" },
+                    Currency = new FieldMapping { Value = "EUR" },
+                },
+                LineItems = new LineItemsMapping
+                {
+                    Mode = "rows",
+                    Fields = new LineItemFieldsMapping
+                    {
+                        Name = new FieldMapping { Column = "Name" },
+                        NetUnitPrice = new FieldMapping { Column = "Price" },
+                        BilledQuantity = new FieldMapping { Value = "1" },
+                        TaxPercent = new FieldMapping { Column = "TaxPercent" },
+                        TaxCategoryCode = new FieldMapping { Column = "Category" },
+                    },
+                },
+            }
+        };
+        if (totalsMode == "manual")
+        {
+            var net = lines.Sum(line => decimal.Parse(line.Price, System.Globalization.CultureInfo.InvariantCulture));
+            var tax = lines.Sum(line => Math.Round(decimal.Parse(line.Price, System.Globalization.CultureInfo.InvariantCulture)
+                * decimal.Parse(line.TaxPercent, System.Globalization.CultureInfo.InvariantCulture) / 100m, 2, MidpointRounding.AwayFromZero));
+            config.Mapping.Totals = new TotalsMapping
+            {
+                Mode = "manual",
+                LineTotalAmount = new FieldMapping { Value = net.ToString(System.Globalization.CultureInfo.InvariantCulture) },
+                AllowanceTotalAmount = new FieldMapping { Value = "0" },
+                TaxBasisAmount = new FieldMapping { Value = net.ToString(System.Globalization.CultureInfo.InvariantCulture) },
+                TaxTotalAmount = new FieldMapping { Value = tax.ToString(System.Globalization.CultureInfo.InvariantCulture) },
+                GrandTotalAmount = new FieldMapping { Value = (net + tax).ToString(System.Globalization.CultureInfo.InvariantCulture) },
+                TotalPrepaidAmount = new FieldMapping { Value = "0" },
+            };
+        }
+
+        var rows = lines.Select(line => new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["Name"] = line.Name,
+            ["Price"] = line.Price,
+            ["TaxPercent"] = line.TaxPercent,
+            ["Category"] = line.Category,
+            ["Reason"] = line.Reason,
+            ["ReasonCode"] = line.ReasonCode,
+        }).ToList();
+
+        return (config, rows);
+    }
+
     // ── 4.3.6 Zahlungsbedingungen ─────────────────────────────────────────
 
     [Test]

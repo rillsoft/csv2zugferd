@@ -1,0 +1,4 @@
+Rechnungsnummer;Rechnungsdatum;Käufer_Name;Käufer_PLZ;Käufer_Ort;Käufer_Strasse;Käufer_Land;Käufer_UStID;Lieferdatum;Artikel_Name;Einzelpreis_Netto;Menge;MwSt_Prozent;Steuerkategorie;Befreiungsgrund;Befreiungscode
+2026-0815;04.12.2026;Swiss Import AG;8001;Zürich;Bahnhofstrasse 1;CH;CHE-123.456.789 MWST;03.12.2026;Installation vor Ort;450,00;1;19;S;;
+2026-0815;04.12.2026;Swiss Import AG;8001;Zürich;Bahnhofstrasse 1;CH;CHE-123.456.789 MWST;03.12.2026;Messgerät MX-200;1200,00;2;0;G;Ausfuhrlieferung;VATEX-EU-G
+2026-0815;04.12.2026;Swiss Import AG;8001;Zürich;Bahnhofstrasse 1;CH;CHE-123.456.789 MWST;03.12.2026;Ersatzsensor S-10;85,50;4;0;G;Ausfuhrlieferung;VATEX-EU-G

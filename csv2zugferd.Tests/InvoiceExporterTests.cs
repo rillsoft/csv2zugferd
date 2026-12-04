@@ -140,6 +140,34 @@ public class InvoiceExporterTests
         content.ShouldContain("<ram:IBANID>DE89370400440532013000</ram:IBANID>");
     }
 
+    [TestCase("EN16931")]
+    [TestCase("Extended")]
+    [TestCase("XRechnung")]
+    public void Export_TaxExempt_WritesExemptionReasonCode(string profile)
+    {
+        var config = TestHelper.LoadTestConfig("config_taxexempt.yml");
+        config.Zugferd.Profile = profile;
+        var rows = TestHelper.ReadTestCsv("test_taxexempt.csv", config.Csv);
+        var desc = InvoiceMapper.Map(rows, config);
+        var path = Path.Combine(_tempDir, "taxexempt.xml");
+
+        InvoiceExporter.SaveXml(desc, path, config.Zugferd);
+
+        var xml = XDocument.Load(path);
+        var taxes = xml.Root!
+            .Element(Rsm + "SupplyChainTradeTransaction")!
+            .Element(Ram + "ApplicableHeaderTradeSettlement")!
+            .Elements(Ram + "ApplicableTradeTax")
+            .ToList();
+        taxes.Count.ShouldBe(2);
+        var export = taxes.Single(tax => tax.Element(Ram + "CategoryCode")!.Value == "G");
+        export.Element(Ram + "ExemptionReasonCode")!.Value.ShouldBe("VATEX-EU-G");
+        export.Element(Ram + "ExemptionReason")!.Value.ShouldBe("Ausfuhrlieferung");
+        var standard = taxes.Single(tax => tax.Element(Ram + "CategoryCode")!.Value == "S");
+        standard.Element(Ram + "ExemptionReasonCode").ShouldBeNull();
+        standard.Element(Ram + "ExemptionReason").ShouldBeNull();
+    }
+
     [Test]
     public void Export_CreditNote_WritesTypeCode381()
     {

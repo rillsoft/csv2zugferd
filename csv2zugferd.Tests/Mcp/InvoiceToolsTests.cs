@@ -98,7 +98,7 @@ public class InvoiceToolsTests
         CollectSchemaPaths(schema, string.Empty, schemaPaths);
 
         var modelPaths = ConfigSchemaBuilder.DescribedPaths();
-        modelPaths.Count.ShouldBe(114 - 5 - 2 - 2); // ohne FieldMapping/FieldRule/FieldRuleCondition-Teilschluessel (in $defs)
+        modelPaths.Count.ShouldBe(116 - 5 - 2 - 2); // ohne FieldMapping/FieldRule/FieldRuleCondition-Teilschluessel (in $defs)
         var expected = modelPaths.Concat(YamlConfigLoader.EffectiveFixedFieldKeys.Select(k => "mapping.lineItems.fixedFields." + k)).ToList();
         foreach (var path in expected)
             schemaPaths.ShouldContain(path);
@@ -220,6 +220,17 @@ public class InvoiceToolsTests
         leaf["schema"]!["$ref"]!.GetValue<string>().ShouldBe("#/$defs/profileValue");
         leaf["schema"]!["$defs"]!["profileValue"].ShouldNotBeNull();
         leaf["semantics"]!.AsArray().Count.ShouldBe(1);
+    }
+
+    [TestCase("mapping.lineItems.fields.taxExemptionReasonCode")]
+    [TestCase("mapping.lineItems.fixedFields.taxExemptionReasonCode")]
+    public async Task ConfigSchemaGet_TaxExemptionReasonCode_UsesVatexValueSet(string section)
+    {
+        var result = await CallOkAsync(InvoiceTools.ConfigSchemaGet, new { section });
+
+        var schema = result["schema"]!;
+        schema["$ref"]!.GetValue<string>().ShouldNotBe("#/$defs/fieldMapping");
+        schema.ToJsonString().ShouldContain("VATEX-EU-G");
     }
 
     [Test]

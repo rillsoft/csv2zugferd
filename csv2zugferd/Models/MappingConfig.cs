@@ -211,7 +211,7 @@ public class LineItemsMapping
     [Description("Column naming pattern for columns mode: prefix (Pos1_Artikel) or suffix (Artikel_001) with separator, start index and zero padding. Required in columns mode; ignored in rows mode.")]
     public ColumnPatternConfig? ColumnPattern { get; set; }
 
-    [Description("Fixed line item fields for columns mode: unitCode, taxType and taxCategoryCode, each a field mapping (value, column, rules, default). Only these three keys have an effect. Ignored in rows mode, where fields.unitCode/taxType/taxCategoryCode are used instead.")]
+    [Description("Fixed line item fields for columns mode: unitCode, taxType, taxCategoryCode, taxExemptionReason and taxExemptionReasonCode, each a field mapping (value, column, rules, default). Only these five keys have an effect. Ignored in rows mode, where the fields of the same name under lineItems.fields are used instead.")]
     public Dictionary<string, FieldMapping>? FixedFields { get; set; }
 
     [Description("Additional line allowance or charge (BG-27/BG-28) per line item in rows mode: enabled flag, isDiscount, percentage and reason. Ignored in columns mode.")]
@@ -249,6 +249,12 @@ public class LineItemFieldsMapping
 
     [Description("VAT category code (BT-151): S standard, Z zero rated, E exempt, AE reverse charge, K intra-community, G export, O not subject, L/M Canary Islands/Ceuta. Rows mode only (columns mode uses fixedFields.taxCategoryCode). Unknown values fall back to S.")]
     public FieldMapping? TaxCategoryCode { get; set; }
+
+    [Description("VAT exemption reason text (BT-120), for example Ausfuhrlieferung or Steuerfrei nach UStG. Written into the VAT breakdown of the line's category. Required (text or taxExemptionReasonCode) for categories E, AE, K, G and O (BR-E-10, BR-AE-10, BR-IC-10, BR-G-10, BR-O-10); not allowed for S, Z, L and M, where it is dropped with a warning. Rows mode only (columns mode uses fixedFields.taxExemptionReason).")]
+    public FieldMapping? TaxExemptionReason { get; set; }
+
+    [Description("VAT exemption reason code (BT-121) from the VATEX code list, for example VATEX-EU-G (export), VATEX-EU-IC (intra-community supply), VATEX-EU-AE (reverse charge). Case-insensitive, underscores accepted instead of hyphens. Same category rules as taxExemptionReason. Unknown codes are not written. Rows mode only (columns mode uses fixedFields.taxExemptionReasonCode).")]
+    public FieldMapping? TaxExemptionReasonCode { get; set; }
 
     [Description("VAT rate in percent (BT-152), for example 19 or 7. Values like 19%, 19.00 and 19,00 are accepted. Invalid values fall back to 0 with a warning.")]
     public FieldMapping? TaxPercent { get; set; }

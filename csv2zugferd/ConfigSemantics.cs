@@ -50,6 +50,7 @@ public static class ConfigSemantics
     private const string ColumnsResolution = "In columns mode column is a fragment: a direct column with this exact name is tried first, then the indexed column built from columnPattern; resolution order value, column, rules, default.";
     private const string ManualOnly = "Read in totals.mode manual only; in auto mode the key is accepted but ignored (config_field_ignored).";
     private const string DateNote = "Parsed with csv.dateFormat; a non-empty value that cannot be parsed yields DateTime.MinValue and invalid_date.";
+    private const string ExemptionNote = "Categories E, AE, K, G and O need a reason text or code in the VAT breakdown (BR-E-10, BR-AE-10, BR-IC-10, BR-G-10, BR-O-10; warning tax_exemption_reason_missing); for S, Z, L and M a reason is not allowed and is dropped (tax_exemption_reason_not_allowed). The first reason of a breakdown group is written; differing reasons in the same group yield tax_exemption_reason_conflict.";
     private const string DecimalNote = "Parsed with csv.decimalSeparator; a non-empty value that cannot be parsed yields 0 and invalid_decimal.";
 
     public static readonly IReadOnlyList<FieldSemantic> All =
@@ -141,6 +142,10 @@ public static class ConfigSemantics
             "Tax type (BT-151 scheme). " + RowsOnly + " Columns mode uses fixedFields.taxType. Empty falls back to VAT silently, unknown values with config_value_fallback."),
         new("mapping.lineItems.fields.taxCategoryCode", FieldStatus.Conditional, [ModeRows], s_std, "taxCategoryCode", null, "S",
             "VAT category (BT-151). " + RowsOnly + " Columns mode uses fixedFields.taxCategoryCode. Empty falls back to S silently, unknown values with config_value_fallback."),
+        new("mapping.lineItems.fields.taxExemptionReason", FieldStatus.Conditional, [ModeRows], s_std, null, null, null,
+            "VAT exemption reason text (BT-120), written into the VAT breakdown of the line's category. " + ExemptionNote + " " + RowsOnly + " Columns mode uses fixedFields.taxExemptionReason."),
+        new("mapping.lineItems.fields.taxExemptionReasonCode", FieldStatus.Conditional, [ModeRows], s_std, "taxExemptionReasonCode", null, null,
+            "VAT exemption reason code (BT-121, VATEX list). " + ExemptionNote + " Unknown codes are not written (config_value_fallback). " + RowsOnly + " Columns mode uses fixedFields.taxExemptionReasonCode."),
         Field("mapping.lineItems.fields.taxPercent", "VAT rate (BT-152). " + DecimalNote + " A trailing % sign is removed. " + ColumnsResolution),
         Field("mapping.lineItems.fields.discountPercent", "Item discount in percent, applied as discounted net unit price. " + DecimalNote + " A trailing % sign is removed. " + ColumnsResolution),
         new("mapping.lineItems.fields.discountReason", FieldStatus.Ignored, s_none, s_none, null, null, null,
@@ -158,13 +163,17 @@ public static class ConfigSemantics
         new("mapping.lineItems.columnPattern.zeroPadding", FieldStatus.Conditional, [ModeColumns], s_none, null, "0", null,
             "Minimum digits of the index, left-padded with zeros; 0 disables padding."),
         new("mapping.lineItems.fixedFields", FieldStatus.Conditional, [ModeColumns], s_none, null, null, null,
-            "Dictionary with exactly three effective keys: unitCode, taxType, taxCategoryCode. Other keys are reported as unknown by csv2zugferd_config_get. " + ColumnsOnly),
+            "Dictionary with exactly five effective keys: unitCode, taxType, taxCategoryCode, taxExemptionReason, taxExemptionReasonCode. Other keys are reported as unknown by csv2zugferd_config_get. " + ColumnsOnly),
         new("mapping.lineItems.fixedFields.unitCode", FieldStatus.Conditional, [ModeColumns], s_std, "unitCode", null, "C62",
             "Unit code per position in columns mode. " + ColumnsResolution + " Empty falls back to C62 silently, unknown values with config_value_fallback."),
         new("mapping.lineItems.fixedFields.taxType", FieldStatus.Conditional, [ModeColumns], s_std, "taxType", null, "VAT",
             "Tax type per position in columns mode. " + ColumnsResolution + " Empty falls back to VAT silently, unknown values with config_value_fallback."),
         new("mapping.lineItems.fixedFields.taxCategoryCode", FieldStatus.Conditional, [ModeColumns], s_std, "taxCategoryCode", null, "S",
             "VAT category per position in columns mode. " + ColumnsResolution + " Empty falls back to S silently, unknown values with config_value_fallback."),
+        new("mapping.lineItems.fixedFields.taxExemptionReason", FieldStatus.Conditional, [ModeColumns], s_std, null, null, null,
+            "VAT exemption reason text (BT-120) per position in columns mode. " + ExemptionNote + " " + ColumnsResolution),
+        new("mapping.lineItems.fixedFields.taxExemptionReasonCode", FieldStatus.Conditional, [ModeColumns], s_std, "taxExemptionReasonCode", null, null,
+            "VAT exemption reason code (BT-121, VATEX list) per position in columns mode. " + ExemptionNote + " Unknown codes are not written (config_value_fallback). " + ColumnsResolution),
         new("mapping.lineItems.allowanceCharge", FieldStatus.Conditional, [ModeRows], s_none, null, null, null,
             "Line allowance or charge (BG-27/BG-28) per row. " + RowsOnly),
         new("mapping.lineItems.allowanceCharge.enabled", FieldStatus.Conditional, [ModeRows], s_none, null, "false", null,

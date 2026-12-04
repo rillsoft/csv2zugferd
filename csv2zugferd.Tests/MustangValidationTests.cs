@@ -40,6 +40,7 @@ public class MustangValidationTests
     [TestCase("config_columns_prefix.yml", "test_columns_prefix.csv")]
     [TestCase("config_creditnote.yml", "test_creditnote.csv")]
     [TestCase("config_directdebit.yml", "test_directdebit.csv")]
+    [TestCase("config_taxexempt.yml", "test_taxexempt.csv")]
     public void SaveXml_TestData_IsValidAccordingToMustang(string configFile, string csvFile)
     {
         var jarPath = ResolveJarPath();

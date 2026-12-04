@@ -52,7 +52,7 @@ public static class YamlConfigLoader
     /// <summary>
     /// Läuft den YAML-Baum gegen die Modellklassen und liefert alle Schlüssel, die kein Modell kennt, als
     /// vollständige Punktpfade mit Listenindizes (z. B. <c>mapping.invoice.number</c>,
-    /// <c>mapping.seller.taxRegistrations[1].schema</c>). <c>fixedFields</c> wird gegen die drei wirksamen
+    /// <c>mapping.seller.taxRegistrations[1].schema</c>). <c>fixedFields</c> wird gegen die wirksamen
     /// Schlüssel geprüft; die Schlüssel von <c>columnsFields</c> sind frei. Ungültiges YAML →
     /// <see cref="ErrorCodes.ConfigInvalidYaml"/>.
     /// </summary>
@@ -75,8 +75,9 @@ public static class YamlConfigLoader
         return unknown;
     }
 
-    /// <summary>Die drei Schlüssel von <c>lineItems.fixedFields</c>, die der Mapper liest.</summary>
-    public static readonly IReadOnlyList<string> EffectiveFixedFieldKeys = ["unitCode", "taxType", "taxCategoryCode"];
+    /// <summary>Die Schlüssel von <c>lineItems.fixedFields</c>, die der Mapper liest.</summary>
+    public static readonly IReadOnlyList<string> EffectiveFixedFieldKeys =
+        ["unitCode", "taxType", "taxCategoryCode", "taxExemptionReason", "taxExemptionReasonCode"];
 
     private static void Walk(YamlNode node, Type type, string path, List<string> unknown)
     {

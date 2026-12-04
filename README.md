@@ -71,7 +71,7 @@ Vorbereitung: Für die Einrichtung mit einem KI-Assistenten anonymisierte Beispi
 
 Der Server wird vom MCP-Client gestartet und liest JSON-RPC von stdin; stdout trägt ausschließlich JSON-RPC, Warnungen gehen zusätzlich nach stderr. Die Logdatei `zugferd-*.log` liegt nicht im Arbeitsverzeichnis (das bestimmt der Client), sondern unter `csv2zugferd\logs` im lokalen Anwendungsdatenordner (Windows `%LOCALAPPDATA%\csv2zugferd\logs`, Linux und macOS `~/.local/share/csv2zugferd/logs`); die Umgebungsvariable `CSV2ZUGFERD_LOG_DIR` setzt ein anderes Verzeichnis. `--verbose` schaltet die Logdatei auf Debug.
 
-Zwei Wege zum Start: die Windows-Exe aus dem [GitHub-Release](https://github.com/rillsoft/csv2zugferd/releases) (`csv2zugferd.exe mcp`, kein .NET nötig) oder das .NET-Tool-Paket `csv2zugferd` von NuGet, das MCP-Clients mit `dnx csv2zugferd@1.3.1 mcp` starten (benötigt das .NET-10-SDK; läuft unter Windows, Linux und macOS). Mit dem Release 1.3.1 erscheint der Server in der [Official MCP Registry](https://registry.modelcontextprotocol.io/) unter dem Namen `de.zugferd-tools/csv2zugferd`.
+Zwei Wege zum Start: die Windows-Exe aus dem [GitHub-Release](https://github.com/rillsoft/csv2zugferd/releases) (`csv2zugferd.exe mcp`, kein .NET nötig) oder das .NET-Tool-Paket `csv2zugferd` von NuGet, das MCP-Clients mit `dnx csv2zugferd@1.4.0 mcp` starten (benötigt das .NET-10-SDK; läuft unter Windows, Linux und macOS). Mit dem Release 1.3.1 erscheint der Server in der [Official MCP Registry](https://registry.modelcontextprotocol.io/) unter dem Namen `de.zugferd-tools/csv2zugferd`.
 
 Claude Desktop (`claude_desktop_config.json`):
 
@@ -93,7 +93,7 @@ Claude Desktop mit dem NuGet-Paket statt der Exe:
   "mcpServers": {
     "csv2zugferd": {
       "command": "dnx",
-      "args": ["csv2zugferd@1.3.1", "mcp"]
+      "args": ["csv2zugferd@1.4.0", "mcp"]
     }
   }
 }
@@ -104,7 +104,7 @@ Claude Code:
 ```powershell
 claude mcp add csv2zugferd -- C:\Tools\csv2zugferd.exe mcp
 # oder mit dem NuGet-Paket:
-claude mcp add csv2zugferd -- dnx csv2zugferd@1.3.1 mcp
+claude mcp add csv2zugferd -- dnx csv2zugferd@1.4.0 mcp
 ```
 
 VS Code (`.vscode/mcp.json`):
@@ -538,6 +538,72 @@ Bei `style: "prefix"` steht der Index vor dem Feldnamen; `prefix` ist der Text v
 
 `discountPercent` akzeptiert Werte wie `10`, `10.00` oder `10%`. Der Rabatt wird als rabattierter Netto-Einzelpreis geschrieben. Ein Listenpreis bleibt optional als `GrossPriceProductTradePrice` erhalten; es wird kein `AppliedTradeAllowanceCharge` für Positionsrabatte erzeugt.
 
+### Steuerfreie Positionen und Befreiungsgrund
+
+Die Steueraufschlüsselung (BG-23) entsteht aus den Positionen, eine Gruppe je Steuersatz, Steuerart und Steuerkategorie. Für steuerfreie Positionen verlangt EN 16931 in der Aufschlüsselung einen Befreiungsgrund: als Text (`taxExemptionReason`, BT-120), als Code aus der VATEX-Liste (`taxExemptionReasonCode`, BT-121) oder beides.
+
+| Kategorie | Bedeutung | Befreiungsgrund | Regel |
+|---|---|---|---|
+| `S` | Normalsatz | nicht zulässig | BR-S-10 |
+| `Z` | Nullsatz | nicht zulässig | BR-Z-10 |
+| `E` | steuerbefreit | Pflicht | BR-E-10 |
+| `AE` | Steuerschuldnerschaft des Leistungsempfängers (Reverse Charge) | Pflicht, z. B. `VATEX-EU-AE` | BR-AE-10 |
+| `K` | innergemeinschaftliche Lieferung | Pflicht, z. B. `VATEX-EU-IC` | BR-IC-10 |
+| `G` | Ausfuhr in ein Drittland | Pflicht, z. B. `VATEX-EU-G` | BR-G-10 |
+| `O` | nicht steuerbar | Pflicht, z. B. `VATEX-EU-O` | BR-O-10 |
+| `L`, `M` | Kanaren (IGIC), Ceuta und Melilla (IPSI) | nicht zulässig | BR-AF-10, BR-AG-10 |
+
+Beispiel im `rows`-Modus: Montage mit 19 % und Ausfuhrlieferung mit 0 % in derselben Rechnung (lauffähig mit `testdata/test_taxexempt.csv` und `testdata/config_taxexempt.yml`):
+
+```csv
+Rechnungsnummer;...;Artikel_Name;Einzelpreis_Netto;Menge;MwSt_Prozent;Steuerkategorie;Befreiungsgrund;Befreiungscode
+2026-0815;...;Installation vor Ort;450,00;1;19;S;;
+2026-0815;...;Messgerät MX-200;1200,00;2;0;G;Ausfuhrlieferung;VATEX-EU-G
+```
+
+```yaml
+lineItems:
+  mode: "rows"
+  fields:
+    # name, netUnitPrice, billedQuantity wie oben
+    taxPercent:
+      column: "MwSt_Prozent"
+    taxCategoryCode:
+      column: "Steuerkategorie"
+    taxExemptionReason:
+      column: "Befreiungsgrund"
+    taxExemptionReasonCode:
+      column: "Befreiungscode"
+```
+
+Liefert die CSV keine Kategoriespalte, kann sie mit `rules` aus dem Steuersatz abgeleitet werden. Beispiel für eine steuerbefreite Leistung mit festem Text:
+
+```yaml
+    taxCategoryCode:
+      default: "S"
+      rules:
+        - when:
+            column: "MwSt_Prozent"
+            regex: "^0([.,]0+)?$"
+          value: "E"
+    taxExemptionReason:
+      rules:
+        - when:
+            column: "MwSt_Prozent"
+            regex: "^0([.,]0+)?$"
+          value: "Steuerfrei nach § 4 Nr. 14 UStG"
+```
+
+Im `columns`-Modus stehen dieselben Schlüssel unter `fixedFields` (`taxExemptionReason`, `taxExemptionReasonCode`), aufgelöst wie `taxCategoryCode`.
+
+Regeln der Verarbeitung:
+
+- Codes werden ohne Rücksicht auf Groß- und Kleinschreibung erkannt, Unterstriche sind statt Bindestrichen zulässig (`vatex_eu_g`). Ein unbekannter Code wird nicht geschrieben (Warnung `config_value_fallback`); ein Text bleibt erhalten.
+- Die Aufschlüsselung übernimmt den Grund der ersten Position ihrer Gruppe. Haben Positionen derselben Gruppe verschiedene Gründe, warnt die CLI (`tax_exemption_reason_conflict`).
+- Ein Grund bei `S`, `Z`, `L` oder `M` wird mit Warnung verworfen (`tax_exemption_reason_not_allowed`), damit die Rechnung gültig bleibt.
+- Eine Aufschlüsselung mit `E`, `AE`, `K`, `G` oder `O` ohne Grund erzeugt eine Warnung mit Regelbezug (`tax_exemption_reason_missing`); die Rechnung ist dann ungültig.
+- Welcher Befreiungsgrund steuerlich zutrifft, entscheidet der Rechnungssteller; das Tool setzt keinen Grund selbst.
+
 ### Wirkung je Modus, Auflösung und Rückfälle
 
 Jedes Mapping-Feld wird in der Reihenfolge `value`, `column`, `rules`, `default` aufgelöst; der erste nicht leere Treffer gewinnt. Einige Schlüssel wirken nur in einer Betriebsart:
@@ -545,7 +611,7 @@ Jedes Mapping-Feld wird in der Reihenfolge `value`, `column`, `rules`, `default`
 | Schlüssel | Wirkt nur bei |
 |---|---|
 | `lineItems.columnPattern`, `lineItems.fixedFields` | `lineItems.mode: columns` |
-| `lineItems.fields.unitCode`, `taxType`, `taxCategoryCode`, `lineItems.allowanceCharge` | `lineItems.mode: rows` (im columns-Modus gelten `fixedFields`) |
+| `lineItems.fields.unitCode`, `taxType`, `taxCategoryCode`, `taxExemptionReason`, `taxExemptionReasonCode`, `lineItems.allowanceCharge` | `lineItems.mode: rows` (im columns-Modus gelten `fixedFields`) |
 | `totals.lineTotalAmount` … `totals.totalPrepaidAmount` | `totals.mode: manual` |
 | `paymentMeans.directDebit` | `typeCode` 59 oder 49 |
 
@@ -583,7 +649,7 @@ totals:
     value: "0"
 ```
 
-Im manuellen Modus werden nur die Rechnungssummen aus der CSV übernommen. Die Steueraufschlüsselung je Steuersatz (BG-23) wird weiterhin aus den Positionen abgeleitet: Die Steuerbasis je Satz ist die Summe der Positionsnettobeträge, der Steuerbetrag je Satz wird daraus berechnet. Eine Differenz zwischen der berechneten Steuersumme und `taxTotalAmount` wird der letzten Steuergruppe zugeschlagen, damit die Summe der Gruppen exakt `taxTotalAmount` ergibt (BR-CO-14). Bei nur einem Steuersatz entspricht der Steuerbetrag der Gruppe damit genau dem CSV-Wert. Rundungsabweichungen im Cent-Bereich zwischen Steuerbasis × Steuersatz und dem übernommenen Steuerbetrag sind zulässig (BR-CO-17 sieht eine Toleranz vor). Zeilennettobeträge (BT-131) werden in beiden Modi aus Einzelpreis × Menge berechnet und kaufmännisch auf zwei Nachkommastellen gerundet; alle Kopfsummen und Steuerbasen summieren diese gerundeten Werte (BR-CO-10, BR-S-08). Im manuellen Modus muss `lineTotalAmount` der Summe der gerundeten Zeilennettobeträge entsprechen.
+In beiden Modi entsteht die Steueraufschlüsselung (BG-23) aus den Positionen, je eine Gruppe pro Steuersatz, Steuerart und Steuerkategorie (siehe [Steuerfreie Positionen und Befreiungsgrund](#steuerfreie-positionen-und-befreiungsgrund)). Im manuellen Modus werden nur die Rechnungssummen aus der CSV übernommen: Die Steuerbasis je Gruppe ist die Summe der Positionsnettobeträge, der Steuerbetrag je Gruppe wird daraus berechnet. Eine Differenz zwischen der berechneten Steuersumme und `taxTotalAmount` wird der letzten Steuergruppe zugeschlagen, damit die Summe der Gruppen exakt `taxTotalAmount` ergibt (BR-CO-14). Bei nur einem Steuersatz entspricht der Steuerbetrag der Gruppe damit genau dem CSV-Wert. Rundungsabweichungen im Cent-Bereich zwischen Steuerbasis × Steuersatz und dem übernommenen Steuerbetrag sind zulässig (BR-CO-17 sieht eine Toleranz vor). Zeilennettobeträge (BT-131) werden in beiden Modi aus Einzelpreis × Menge berechnet und kaufmännisch auf zwei Nachkommastellen gerundet; alle Kopfsummen und Steuerbasen summieren diese gerundeten Werte (BR-CO-10, BR-S-08). Im manuellen Modus muss `lineTotalAmount` der Summe der gerundeten Zeilennettobeträge entsprechen.
 
 Für Rabatt-Szenarien mit Positionsdaten ist `auto` bevorzugt, weil `BT-131`, Steuerbasis und Gesamtsummen dann konsistent aus den Positionen berechnet werden.
 
