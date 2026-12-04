@@ -536,29 +536,16 @@ public static class InvoiceMapper
         // ist nur für Rabatte auf Dokumentebene gedacht, die das Tool nicht erzeugt.
         const decimal allowanceTotalAmount = 0m;
 
-        // Group tax amounts by percent
-        var taxGroups = new Dictionary<decimal, decimal>();
-
         foreach (var item in desc.TradeLineItems)
-        {
-            var lineTotal = GetLineTotal(item);
-            lineTotalAmount += lineTotal;
-
-            var taxPercent = item.TaxPercent;
-
-            if (!taxGroups.ContainsKey(taxPercent))
-                taxGroups[taxPercent] = 0m;
-            taxGroups[taxPercent] += lineTotal;
-        }
+            lineTotalAmount += GetLineTotal(item);
 
         var taxBasisAmount = lineTotalAmount - allowanceTotalAmount;
         decimal taxTotalAmount = 0m;
 
-        foreach (var (percent, basisAmount) in taxGroups)
+        foreach (var group in BuildTaxGroups(desc))
         {
-            var taxAmount = RoundAmount(basisAmount * percent / 100m);
-            taxTotalAmount += taxAmount;
-            desc.AddApplicableTradeTax(basisAmount, percent, taxAmount, TaxTypes.VAT, TaxCategoryCodes.S);
+            taxTotalAmount += group.TaxAmount;
+            desc.AddApplicableTradeTax(group.BasisAmount, group.Percent, group.TaxAmount, group.Type, group.Category);
         }
 
         var grandTotalAmount = taxBasisAmount + taxTotalAmount;
@@ -573,39 +560,46 @@ public static class InvoiceMapper
         if (desc.AnyApplicableTradeTaxes())
             return;
 
-        var taxGroups = new Dictionary<(decimal Percent, TaxTypes Type, TaxCategoryCodes Category), decimal>();
+        var groups = BuildTaxGroups(desc);
+        var taxDifference = expectedTaxTotalAmount - groups.Sum(group => group.TaxAmount);
+
+        for (var i = 0; i < groups.Count; i++)
+        {
+            var group = groups[i];
+            var taxAmount = i == groups.Count - 1
+                ? group.TaxAmount + taxDifference
+                : group.TaxAmount;
+            desc.AddApplicableTradeTax(group.BasisAmount, group.Percent, taxAmount, group.Type, group.Category);
+        }
+    }
+
+    private sealed record TaxGroup(decimal Percent, TaxTypes Type, TaxCategoryCodes Category, decimal BasisAmount, decimal TaxAmount);
+
+    /// <summary>
+    /// Steueraufschlüsselung (BG-23) aus den Positionen: eine Gruppe je Steuersatz, Steuerart und Kategorie,
+    /// in der Reihenfolge des ersten Auftretens. Gemeinsame Grundlage für den automatischen und den manuellen Summenmodus.
+    /// </summary>
+    private static List<TaxGroup> BuildTaxGroups(InvoiceDescriptor desc)
+    {
+        var basisAmounts = new Dictionary<(decimal Percent, TaxTypes Type, TaxCategoryCodes Category), decimal>();
 
         foreach (var item in desc.TradeLineItems)
         {
             var taxableAmount = GetLineTotal(item);
             var key = (item.TaxPercent, item.TaxType ?? TaxTypes.VAT, item.TaxCategoryCode ?? TaxCategoryCodes.S);
 
-            if (!taxGroups.TryAdd(key, taxableAmount))
-                taxGroups[key] += taxableAmount;
+            if (!basisAmounts.TryAdd(key, taxableAmount))
+                basisAmounts[key] += taxableAmount;
         }
 
-        var roundedTaxAmounts = taxGroups
-            .Select(group => new
-            {
+        return basisAmounts
+            .Select(group => new TaxGroup(
                 group.Key.Percent,
                 group.Key.Type,
                 group.Key.Category,
-                BasisAmount = group.Value,
-                TaxAmount = RoundAmount(group.Value * group.Key.Percent / 100m),
-            })
+                group.Value,
+                RoundAmount(group.Value * group.Key.Percent / 100m)))
             .ToList();
-
-        var calculatedTaxTotal = roundedTaxAmounts.Sum(group => group.TaxAmount);
-        var taxDifference = expectedTaxTotalAmount - calculatedTaxTotal;
-
-        for (var i = 0; i < roundedTaxAmounts.Count; i++)
-        {
-            var group = roundedTaxAmounts[i];
-            var taxAmount = i == roundedTaxAmounts.Count - 1
-                ? group.TaxAmount + taxDifference
-                : group.TaxAmount;
-            desc.AddApplicableTradeTax(group.BasisAmount, group.Percent, taxAmount, group.Type, group.Category);
-        }
     }
 
     private static void MapPaymentTerms(MappingContext ctx, InvoiceDescriptor desc, PaymentTermsMapping? payment, Dictionary<string, string> row)

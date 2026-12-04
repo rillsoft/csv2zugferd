@@ -892,6 +892,129 @@ public class InvoiceMapperTests
         desc.GrandTotalAmount!.Value.ShouldBe(-21.13m);
     }
 
+    // ── 4.3.5a Steuerkategorie in der Aufschlüsselung (BG-23) ─────────────
+
+    [Test]
+    public void Map_AutoTotals_CategoryG_WritesCategoryGInBreakdown()
+    {
+        var desc = MapTaxLines("auto", ("Ausfuhr", "100.00", "0", "G"));
+
+        var tax = desc.GetApplicableTradeTaxes().Single();
+        tax.CategoryCode.ShouldBe(TaxCategoryCodes.G);
+        tax.Percent.ShouldBe(0m);
+        tax.BasisAmount.ShouldBe(100.00m);
+        tax.TaxAmount.ShouldBe(0m);
+    }
+
+    [Test]
+    public void Map_AutoTotals_SameRateDifferentCategories_TwoBreakdowns()
+    {
+        var desc = MapTaxLines("auto", ("Befreit", "40.00", "0", "E"), ("Nullsatz", "60.00", "0", "Z"));
+
+        var taxes = desc.GetApplicableTradeTaxes();
+        taxes.Count.ShouldBe(2);
+        taxes.Single(tax => tax.CategoryCode == TaxCategoryCodes.E).BasisAmount.ShouldBe(40.00m);
+        taxes.Single(tax => tax.CategoryCode == TaxCategoryCodes.Z).BasisAmount.ShouldBe(60.00m);
+    }
+
+    [Test]
+    public void Map_AutoTotals_MixedSAndG_TwoBreakdowns()
+    {
+        var desc = MapTaxLines("auto", ("Montage", "450.00", "19", "S"), ("Gerät", "2400.00", "0", "G"), ("Sensor", "342.00", "0", "G"));
+
+        var taxes = desc.GetApplicableTradeTaxes();
+        taxes.Count.ShouldBe(2);
+        var standard = taxes.Single(tax => tax.CategoryCode == TaxCategoryCodes.S);
+        standard.Percent.ShouldBe(19m);
+        standard.BasisAmount.ShouldBe(450.00m);
+        standard.TaxAmount.ShouldBe(85.50m);
+        var export = taxes.Single(tax => tax.CategoryCode == TaxCategoryCodes.G);
+        export.BasisAmount.ShouldBe(2742.00m);
+        export.TaxAmount.ShouldBe(0m);
+        desc.TaxTotalAmount!.Value.ShouldBe(85.50m);
+        desc.GrandTotalAmount!.Value.ShouldBe(3277.50m);
+    }
+
+    [Test]
+    public void Map_AutoTotals_ColumnsMode_FixedCategoryE_WritesE()
+    {
+        var (config, rows) = TestHelper.CreateRoundingTestCase();
+        config.Mapping.LineItems!.FixedFields = new Dictionary<string, FieldMapping>
+        {
+            ["taxCategoryCode"] = new() { Value = "E" },
+        };
+
+        var desc = InvoiceMapper.Map(rows, config);
+
+        desc.GetApplicableTradeTaxes().ShouldAllBe(tax => tax.CategoryCode == TaxCategoryCodes.E);
+    }
+
+    [Test]
+    public void Map_ManualTotals_SameRateDifferentCategories_TwoBreakdowns()
+    {
+        var desc = MapTaxLines("manual", ("Befreit", "40.00", "0", "E"), ("Nullsatz", "60.00", "0", "Z"));
+
+        var taxes = desc.GetApplicableTradeTaxes();
+        taxes.Count.ShouldBe(2);
+        taxes.Select(tax => tax.CategoryCode).ShouldBe([TaxCategoryCodes.E, TaxCategoryCodes.Z]);
+    }
+
+    /// <summary>rows-Modus mit Steuerkategorie je Zeile; Tupel: Name, Nettopreis, Steuersatz, Kategorie (Menge 1).</summary>
+    private static InvoiceDescriptor MapTaxLines(string totalsMode, params (string Name, string Price, string TaxPercent, string Category)[] lines)
+    {
+        var config = new AppConfig
+        {
+            Csv = new CsvConfig { DecimalSeparator = "." },
+            Mapping = new MappingConfig
+            {
+                Invoice = new InvoiceMapping
+                {
+                    InvoiceNumber = new FieldMapping { Value = "ST-2026-001" },
+                    InvoiceDate = new FieldMapping { Value = "2026-12-04" },
+                    Currency = new FieldMapping { Value = "EUR" },
+                },
+                LineItems = new LineItemsMapping
+                {
+                    Mode = "rows",
+                    Fields = new LineItemFieldsMapping
+                    {
+                        Name = new FieldMapping { Column = "Name" },
+                        NetUnitPrice = new FieldMapping { Column = "Price" },
+                        BilledQuantity = new FieldMapping { Value = "1" },
+                        TaxPercent = new FieldMapping { Column = "TaxPercent" },
+                        TaxCategoryCode = new FieldMapping { Column = "Category" },
+                    },
+                },
+            }
+        };
+        if (totalsMode == "manual")
+        {
+            var net = lines.Sum(line => decimal.Parse(line.Price, System.Globalization.CultureInfo.InvariantCulture));
+            var tax = lines.Sum(line => Math.Round(decimal.Parse(line.Price, System.Globalization.CultureInfo.InvariantCulture)
+                * decimal.Parse(line.TaxPercent, System.Globalization.CultureInfo.InvariantCulture) / 100m, 2, MidpointRounding.AwayFromZero));
+            config.Mapping.Totals = new TotalsMapping
+            {
+                Mode = "manual",
+                LineTotalAmount = new FieldMapping { Value = net.ToString(System.Globalization.CultureInfo.InvariantCulture) },
+                AllowanceTotalAmount = new FieldMapping { Value = "0" },
+                TaxBasisAmount = new FieldMapping { Value = net.ToString(System.Globalization.CultureInfo.InvariantCulture) },
+                TaxTotalAmount = new FieldMapping { Value = tax.ToString(System.Globalization.CultureInfo.InvariantCulture) },
+                GrandTotalAmount = new FieldMapping { Value = (net + tax).ToString(System.Globalization.CultureInfo.InvariantCulture) },
+                TotalPrepaidAmount = new FieldMapping { Value = "0" },
+            };
+        }
+
+        var rows = lines.Select(line => new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["Name"] = line.Name,
+            ["Price"] = line.Price,
+            ["TaxPercent"] = line.TaxPercent,
+            ["Category"] = line.Category,
+        }).ToList();
+
+        return InvoiceMapper.Map(rows, config);
+    }
+
     // ── 4.3.6 Zahlungsbedingungen ─────────────────────────────────────────
 
     [Test]
